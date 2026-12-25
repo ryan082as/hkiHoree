@@ -13,15 +13,15 @@ const DEFAULT_STORE_PHOTO =
 
 const STARTER_LOCAL_PHOTOS: Record<string, { asset: any; seedFotoUrl: string }> = {
   "11111111-1111-4111-8111-111111111101": {
-    asset: require("@/assets/images/Kontainer Cafe UMM.jpg"),
+    asset: require("@/assets/images/kontainer-cafe-umm.jpg"),
     seedFotoUrl: "https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=500&q=80",
   },
   "11111111-1111-4111-8111-111111111102": {
-    asset: require("@/assets/images/ALMEERA WARTEG.jpg"),
+    asset: require("@/assets/images/almeera-warteg.jpg"),
     seedFotoUrl: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500&q=80",
   },
   "11111111-1111-4111-8111-111111111103": {
-    asset: require("@/assets/images/BAKSO MALANG CAK CULL.jpg"),
+    asset: require("@/assets/images/bakso-malang-cak-cull.jpg"),
     seedFotoUrl: "https://images.unsplash.com/photo-1569718212165-3a8278d5f624?w=500&q=80",
   },
 };

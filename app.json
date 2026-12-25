@@ -18,7 +18,11 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.ryan082s.apakahinimy"
+      "package": "com.ryan082s.apakahinimy",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "output": "single",
@@ -55,10 +59,15 @@
       "reactCompiler": true
     },
     "extra": {
-      "router": {},
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
       "eas": {
-        "projectId": "e8d969b4-e715-4893-928c-617a90a0586f"
+        "projectId": "56bfba9e-72c6-4e00-9c63-57ac94533fe9"
       }
-    }
+    },
+    "owner": "ryan082s"
   }
 }
