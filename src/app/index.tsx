@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from "react";
+import React, { useState, useCallback, useRef } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -15,11 +15,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 
 import { KategoriKuliner, UMKMKulinerData } from "@/types/umkm";
-import { getDaftarUMKM, getFollowedGeraiIds } from "@/services/umkmService";
+import { getFollowedGeraiIds } from "@/services/umkmService";
 import { useAuth } from "@/context/AuthContext";
+import { usePaginatedUMKM, UMKMSortMode } from "@/hooks/use-paginated-umkm";
+import { ScrollPaginationFooter } from "@/components/ScrollPaginationFooter";
 import { styles } from "@/styles/umkmStyles";
 
-type SortMode = "az" | "za";
+type SortMode = UMKMSortMode;
 
 const SORT_LABELS: Record<SortMode, string> = {
   az: "A - Z",
@@ -252,69 +254,58 @@ export default function Index() {
       ? innerWidth
       : Math.floor((innerWidth - gridGap * (numColumns - 1)) / numColumns);
 
-  const [allUMKM, setAllUMKM] = useState<UMKMKulinerData[]>([]);
   const [followedIds, setFollowedIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortMode, setSortMode] = useState<SortMode>("az");
   const [showSortMenu, setShowSortMenu] = useState<boolean>(false);
   const [selectedCategory, setSelectedCategory] = useState<KategoriKuliner>("Semua");
-  const [filteredUMKM, setFilteredUMKM] = useState<UMKMKulinerData[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const hasLoadedRef = useRef(false);
+  const hasFocusedOnceRef = useRef(false);
 
-  const loadData = useCallback(
-    async (backgroundRefresh = false) => {
-      if (backgroundRefresh) setIsRefreshing(true);
-      else setIsLoading(true);
-      setErrorMessage(null);
+  const {
+    items: filteredUMKM,
+    totalCount: totalUMKMCount,
+    hasMore: hasMoreUMKM,
+    loading: isLoading,
+    loadingMore: isLoadingMore,
+    refreshing: isRefreshing,
+    error: errorMessage,
+    loadMore: loadMoreUMKM,
+    refresh: refreshUMKM,
+  } = usePaginatedUMKM({
+    searchQuery,
+    selectedCategory,
+    sortMode,
+    pageSize: 6,
+  });
 
-      try {
-        const [data, followed] = await Promise.all([
-          getDaftarUMKM(),
-          user?.id ? getFollowedGeraiIds(user.id) : Promise.resolve([]),
-        ]);
-        setAllUMKM(data);
-        setFollowedIds(new Set(followed));
-        hasLoadedRef.current = true;
-      } catch (err: any) {
-        console.error("Gagal memuat data Supabase:", err);
-        setErrorMessage(err?.message || "Gagal menghubungi database Supabase.");
-      } finally {
-        setIsLoading(false);
-        setIsRefreshing(false);
-      }
-    },
-    [user?.id]
-  );
+  const loadFollowed = useCallback(async () => {
+    if (!user?.id) {
+      setFollowedIds(new Set());
+      return;
+    }
+    try {
+      const followed = await getFollowedGeraiIds(user.id);
+      setFollowedIds(new Set(followed));
+    } catch {
+      // Abaikan gangguan kecil saat sinkronisasi daftar diikuti
+    }
+  }, [user?.id]);
+
+  const handleRefresh = useCallback(() => {
+    refreshUMKM(true);
+    loadFollowed();
+  }, [refreshUMKM, loadFollowed]);
 
   useFocusEffect(
     useCallback(() => {
-      loadData(hasLoadedRef.current);
-    }, [loadData])
+      loadFollowed();
+      if (hasFocusedOnceRef.current) {
+        refreshUMKM(true);
+      } else {
+        hasFocusedOnceRef.current = true;
+      }
+    }, [loadFollowed, refreshUMKM])
   );
-
-  useEffect(() => {
-    const hasil = allUMKM.filter((item) => {
-      const matchCategory =
-        selectedCategory === "Semua" || item.kategori === selectedCategory;
-      const q = searchQuery.trim().toLowerCase();
-      const matchSearch =
-        !q ||
-        item.namaUsaha.toLowerCase().includes(q) ||
-        item.namaPemilik.toLowerCase().includes(q) ||
-        item.lokasiKota.toLowerCase().includes(q);
-      return matchCategory && matchSearch;
-    });
-
-    const sorted = [...hasil].sort((a, b) => {
-      if (sortMode === "za") return b.namaUsaha.localeCompare(a.namaUsaha);
-      return a.namaUsaha.localeCompare(b.namaUsaha);
-    });
-
-    setFilteredUMKM(sorted);
-  }, [searchQuery, selectedCategory, sortMode, allUMKM]);
 
   function getStatusBadge(skor: number) {
     if (skor >= 85) {
@@ -540,14 +531,28 @@ export default function Index() {
             selectedCategory={selectedCategory}
             setSelectedCategory={setSelectedCategory}
             filteredCount={filteredUMKM.length}
-            totalCount={allUMKM.length}
+            totalCount={totalUMKMCount}
             displayUserName={displayUserName}
             isStoreOwner={isStoreOwner}
             isCompact={isCompactToolbar}
           />
         }
         ListHeaderComponentStyle={{ zIndex: 30 }}
-        ListFooterComponent={<ListFooter />}
+        ListFooterComponent={
+          <View>
+            <ScrollPaginationFooter
+              loadedCount={filteredUMKM.length}
+              totalCount={totalUMKMCount}
+              hasMore={hasMoreUMKM}
+              loading={isLoading}
+              loadingMore={isLoadingMore}
+              error={errorMessage}
+              entityLabel="gerai"
+              onLoadMore={loadMoreUMKM}
+            />
+            <ListFooter />
+          </View>
+        }
         contentContainerStyle={[
           styles.scrollContent,
           isCompactToolbar && styles.scrollContentCompact,
@@ -555,7 +560,9 @@ export default function Index() {
         ]}
         showsVerticalScrollIndicator={false}
         refreshing={isRefreshing}
-        onRefresh={() => loadData(true)}
+        onRefresh={handleRefresh}
+        onEndReached={loadMoreUMKM}
+        onEndReachedThreshold={0.4}
         ListEmptyComponent={
           isLoading ? (
             <View style={styles.stateBoxOuter}>
@@ -583,7 +590,7 @@ export default function Index() {
                       { paddingHorizontal: 20 },
                       pressed && styles.btnPressed,
                     ]}
-                    onPress={() => loadData(true)}
+                    onPress={handleRefresh}
                   >
                     <Text style={styles.cardBtnText}>COBA HUBUNGKAN LAGI</Text>
                   </Pressable>

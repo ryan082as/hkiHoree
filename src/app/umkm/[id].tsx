@@ -3,6 +3,8 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -19,7 +21,6 @@ import {
   followGerai,
   getFollowerCountByGerai,
   getUMKMById,
-  getUlasanByGeraiId,
   isFollowingGerai,
   replyToUlasan,
   unfollowGerai,
@@ -32,9 +33,10 @@ import {
 } from "@/services/notificationService";
 import { useAuth } from "@/context/AuthContext";
 import { MenuPaginationBar } from "@/components/MenuPaginationBar";
+import { ScrollPaginationFooter } from "@/components/ScrollPaginationFooter";
 import { usePaginatedMenus } from "@/hooks/use-paginated-menus";
+import { usePaginatedUlasan } from "@/hooks/use-paginated-ulasan";
 import { UMKMKulinerData } from "@/types/umkm";
-import { UlasanKuliner } from "@/types/ulasan";
 import { styles } from "@/styles/detailStyles";
 
 export default function DetailAuditScreen() {
@@ -45,7 +47,6 @@ export default function DetailAuditScreen() {
   const isCompact = width < 640;
 
   const [gerai, setGerai] = useState<UMKMKulinerData | null>(null);
-  const [ulasanList, setUlasanList] = useState<UlasanKuliner[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -77,14 +78,27 @@ export default function DetailAuditScreen() {
   const {
     items: menuList,
     totalCount: totalMenuCount,
-    totalPages: totalMenuPages,
-    page: menuPage,
-    pageSize: menuPageSize,
+    hasMore: hasMoreMenus,
     searchQuery: menuSearchQuery,
     loading: loadingMenus,
+    loadingMore: loadingMoreMenus,
+    error: menuError,
     setSearchQuery: setMenuSearchQuery,
-    goToPage: goToMenuPage,
-  } = usePaginatedMenus(id, 25);
+    loadMore: loadMoreMenus,
+  } = usePaginatedMenus(id, 6);
+
+  const {
+    items: ulasanList,
+    totalCount: totalUlasanCount,
+    averageRating: rataRataRating,
+    hasMore: hasMoreUlasan,
+    loading: loadingUlasan,
+    loadingMore: loadingMoreUlasan,
+    error: ulasanError,
+    loadMore: loadMoreUlasan,
+    prependReview,
+    replaceReview,
+  } = usePaginatedUlasan(id, 5);
 
   useEffect(() => {
     let isMounted = true;
@@ -94,15 +108,13 @@ export default function DetailAuditScreen() {
 
     Promise.all([
       getUMKMById(id),
-      getUlasanByGeraiId(id),
       user?.id ? isFollowingGerai(id, user.id) : Promise.resolve(false),
       getFollowerCountByGerai(id),
       getStoreReminderRecord(id),
     ])
-      .then(([place, reviews, following, count, reminder]) => {
+      .then(([place, following, count, reminder]) => {
         if (!isMounted) return;
         setGerai(place);
-        setUlasanList(reviews);
         setIsFollowing(following);
         setFollowerCount(count);
         setReminderRecord(reminder);
@@ -122,12 +134,17 @@ export default function DetailAuditScreen() {
     };
   }, [id, user?.id]);
 
-  const rataRataRating =
-    ulasanList.length > 0
-      ? (
-          ulasanList.reduce((acc, curr) => acc + curr.ratingBintang, 0) / ulasanList.length
-        ).toFixed(1)
-      : "5.0";
+  const handleMainScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
+    const distanceFromBottom = contentSize.height - (layoutMeasurement.height + contentOffset.y);
+    if (distanceFromBottom <= 180) {
+      if (activeTab === "menu") {
+        loadMoreMenus();
+      } else if (activeTab === "ulasan") {
+        loadMoreUlasan();
+      }
+    }
+  };
 
   const handleKembali = () => {
     if (router.canGoBack()) {
@@ -206,7 +223,7 @@ export default function DetailAuditScreen() {
         isiUlasan: cleanText,
       });
 
-      setUlasanList((prev) => [created, ...prev]);
+      prependReview(created);
       setNewComment("");
       setNewRating(5);
       setReviewNotice({
@@ -249,9 +266,7 @@ export default function DetailAuditScreen() {
         role: "pemilik_gerai",
       });
 
-      setUlasanList((prev) =>
-        prev.map((item) => (item.id === reviewId ? updatedReview : item))
-      );
+      replaceReview(updatedReview);
       setReplyText("");
       setReplyingToId(null);
       setReviewNotice({
@@ -374,6 +389,8 @@ export default function DetailAuditScreen() {
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          onScroll={handleMainScroll}
+          scrollEventThrottle={160}
         >
           <View style={styles.cardOuter}>
             <View style={styles.cardShadowBackdrop} />
@@ -524,12 +541,10 @@ export default function DetailAuditScreen() {
                     variant="brutalist"
                     searchQuery={menuSearchQuery}
                     onChangeSearch={setMenuSearchQuery}
-                    page={menuPage}
-                    pageSize={menuPageSize}
+                    loadedCount={menuList.length}
                     totalCount={totalMenuCount}
-                    totalPages={totalMenuPages}
                     loading={loadingMenus}
-                    onPageChange={goToMenuPage}
+                    hasMore={hasMoreMenus}
                   />
 
                   <View style={styles.tableColHeader}>
@@ -593,6 +608,18 @@ export default function DetailAuditScreen() {
                       );
                     })
                   )}
+
+                  <ScrollPaginationFooter
+                    loadedCount={menuList.length}
+                    totalCount={totalMenuCount}
+                    hasMore={hasMoreMenus}
+                    loading={loadingMenus}
+                    loadingMore={loadingMoreMenus}
+                    error={menuError}
+                    entityLabel="menu"
+                    onLoadMore={loadMoreMenus}
+                    compact
+                  />
                 </>
               )}
 
@@ -601,7 +628,7 @@ export default function DetailAuditScreen() {
                 <>
                   <View style={styles.tableColHeader}>
                     <Text style={[styles.colHeaderText, { flex: 1 }]}>
-                      ULASAN PENGGUNA ({ulasanList.length}) • RATING ★ {rataRataRating} / 5.0
+                      ULASAN PENGGUNA ({totalUlasanCount}) • RATING ★ {rataRataRating} / 5.0
                     </Text>
                   </View>
 
@@ -686,7 +713,12 @@ export default function DetailAuditScreen() {
                     )}
 
                     {/* Review List */}
-                    {ulasanList.length === 0 ? (
+                    {loadingUlasan && ulasanList.length === 0 ? (
+                      <View style={styles.emptyBox}>
+                        <ActivityIndicator size="small" color="#52B79B" />
+                        <Text style={styles.emptyText}>MEMUAT ULASAN...</Text>
+                      </View>
+                    ) : ulasanList.length === 0 ? (
                       <View style={styles.emptyBox}>
                         <Ionicons name="chatbubbles-outline" size={32} color="#74787C" />
                         <Text style={styles.emptyText}>BELUM ADA ULASAN UNTUK GERAI INI.</Text>
@@ -834,6 +866,18 @@ export default function DetailAuditScreen() {
                         );
                       })
                     )}
+
+                    <ScrollPaginationFooter
+                      loadedCount={ulasanList.length}
+                      totalCount={totalUlasanCount}
+                      hasMore={hasMoreUlasan}
+                      loading={loadingUlasan}
+                      loadingMore={loadingMoreUlasan}
+                      error={ulasanError}
+                      entityLabel="ulasan"
+                      onLoadMore={loadMoreUlasan}
+                      compact
+                    />
                   </View>
                 </>
               )}

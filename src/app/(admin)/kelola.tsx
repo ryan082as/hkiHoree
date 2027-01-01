@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Image,
   Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -22,7 +24,7 @@ import {
   deleteUlasan,
   getFollowerCountByGerai,
   getUMKMMilikUser,
-  getUlasanByGeraiId,
+  MenuSortMode,
   replyToUlasan,
   updateMenuInUMKM,
   updateUMKMOpenStatus,
@@ -34,18 +36,20 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { EditTokoModal } from "@/components/EditTokoModal";
 import { MenuPaginationBar } from "@/components/MenuPaginationBar";
+import { ScrollPaginationFooter } from "@/components/ScrollPaginationFooter";
 import { usePaginatedMenus } from "@/hooks/use-paginated-menus";
+import { usePaginatedUlasan } from "@/hooks/use-paginated-ulasan";
 import { MenuPopulerItem, UMKMKulinerData } from "@/types/umkm";
-import { UlasanKuliner } from "@/types/ulasan";
 import { styles } from "@/styles/kelolaStyles";
 
-type MenuSortTab = "default" | "termurah" | "termahal";
+type MenuSortTab = MenuSortMode;
 
 interface StoreManageCardProps {
   item: UMKMKulinerData;
   accountEmail: string;
   isCompact: boolean;
   menuRefreshNonce: number;
+  menuLoadMoreNonce: number;
   followerCount: number;
   togglingStatus: boolean;
   onToggleOpenStatus: () => void;
@@ -61,6 +65,7 @@ function StoreManageCard({
   accountEmail,
   isCompact,
   menuRefreshNonce,
+  menuLoadMoreNonce,
   followerCount,
   togglingStatus,
   onToggleOpenStatus,
@@ -73,33 +78,29 @@ function StoreManageCard({
   const [sortTab, setSortTab] = useState<MenuSortTab>("default");
 
   const {
-    items: menuItems,
+    items: displayedMenus,
     totalCount,
-    totalPages,
-    page,
-    pageSize,
+    hasMore,
     searchQuery,
     loading,
+    loadingMore,
+    error: menuError,
     setSearchQuery,
-    goToPage,
+    loadMore,
     refresh,
-  } = usePaginatedMenus(item.id, 20);
+  } = usePaginatedMenus(item.id, 6, sortTab);
 
   useEffect(() => {
     if (menuRefreshNonce > 0) {
-      refresh(false);
+      refresh();
     }
   }, [menuRefreshNonce, refresh]);
 
-  const displayedMenus = useMemo(() => {
-    if (sortTab === "termurah") {
-      return [...menuItems].sort((a, b) => a.harga - b.harga);
+  useEffect(() => {
+    if (menuLoadMoreNonce > 0) {
+      loadMore();
     }
-    if (sortTab === "termahal") {
-      return [...menuItems].sort((a, b) => b.harga - a.harga);
-    }
-    return menuItems;
-  }, [menuItems, sortTab]);
+  }, [menuLoadMoreNonce, loadMore]);
 
   return (
     <View>
@@ -418,14 +419,10 @@ function StoreManageCard({
             variant="brutalist"
             searchQuery={searchQuery}
             onChangeSearch={setSearchQuery}
-            page={page}
-            pageSize={pageSize}
+            loadedCount={displayedMenus.length}
             totalCount={totalCount}
-            totalPages={totalPages}
             loading={loading}
-            onPageChange={(nextPage) => {
-              goToPage(nextPage);
-            }}
+            hasMore={hasMore}
           />
 
           <View style={styles.tableColHeader}>
@@ -515,6 +512,18 @@ function StoreManageCard({
               );
             })
           )}
+
+          <ScrollPaginationFooter
+            loadedCount={displayedMenus.length}
+            totalCount={totalCount}
+            hasMore={hasMore}
+            loading={loading}
+            loadingMore={loadingMore}
+            error={menuError}
+            entityLabel="menu"
+            onLoadMore={loadMore}
+            compact
+          />
         </View>
       </View>
     </View>
@@ -545,10 +554,9 @@ export default function KelolaUMKMAdminScreen() {
   const [menuDeskripsi, setMenuDeskripsi] = useState("");
   const [savingMenu, setSavingMenu] = useState(false);
   const [menuRefreshNonce, setMenuRefreshNonce] = useState(0);
+  const [menuLoadMoreNonce, setMenuLoadMoreNonce] = useState(0);
 
   const [reviewTargetStore, setReviewTargetStore] = useState<UMKMKulinerData | null>(null);
-  const [ulasanList, setUlasanList] = useState<UlasanKuliner[]>([]);
-  const [loadingUlasan, setLoadingUlasan] = useState(false);
   const [replyingToId, setReplyingToId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
   const [submittingReply, setSubmittingReply] = useState(false);
@@ -556,6 +564,19 @@ export default function KelolaUMKMAdminScreen() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  const {
+    items: ulasanList,
+    totalCount: totalUlasanCount,
+    hasMore: hasMoreUlasan,
+    loading: loadingUlasan,
+    loadingMore: loadingMoreUlasan,
+    error: ulasanError,
+    loadMore: loadMoreUlasan,
+    refresh: refreshUlasan,
+    replaceReview,
+    removeReview,
+  } = usePaginatedUlasan(reviewTargetStore?.id, 5);
 
   const accountEmail = user?.email || "-";
 
@@ -762,35 +783,29 @@ export default function KelolaUMKMAdminScreen() {
     ]);
   };
 
-  const loadReviewsForStore = async (store: UMKMKulinerData, showRefreshedNotice = false) => {
-    setLoadingUlasan(true);
-    try {
-      const reviews = await getUlasanByGeraiId(store.id);
-      setUlasanList(reviews);
-      if (showRefreshedNotice) {
-        setReviewModalNotice({
-          type: "success",
-          text: `Memuat ${reviews.length} ulasan pelanggan terbaru.`,
-        });
-      }
-    } catch (err: any) {
-      const msg = err?.message || "Tidak dapat mengambil ulasan.";
-      setReviewModalNotice({ type: "error", text: msg });
-      if (Platform.OS !== "web") {
-        Alert.alert("Gagal Memuat Ulasan", msg);
-      }
-      setUlasanList([]);
-    } finally {
-      setLoadingUlasan(false);
-    }
+  const handleReloadReviews = async () => {
+    if (!reviewTargetStore) return;
+    setReviewModalNotice(null);
+    await refreshUlasan();
+    setReviewModalNotice({
+      type: "success",
+      text: "Daftar ulasan pelanggan terbaru berhasil dimuat ulang.",
+    });
   };
 
-  const openReviewModal = async (store: UMKMKulinerData) => {
+  const openReviewModal = (store: UMKMKulinerData) => {
     setReviewTargetStore(store);
     setReplyingToId(null);
     setReplyText("");
     setReviewModalNotice(null);
-    await loadReviewsForStore(store, false);
+  };
+
+  const handleReviewModalScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
+    const distanceFromBottom = contentSize.height - (layoutMeasurement.height + contentOffset.y);
+    if (distanceFromBottom <= 140) {
+      loadMoreUlasan();
+    }
   };
 
   const handleSendReply = async (reviewId: string) => {
@@ -816,7 +831,7 @@ export default function KelolaUMKMAdminScreen() {
         teksPesan: cleanReply,
         role: "pemilik_gerai",
       });
-      setUlasanList((prev) => prev.map((r) => (r.id === reviewId ? updated : r)));
+      replaceReview(updated);
       setReplyText("");
       setReviewModalNotice({
         type: "success",
@@ -836,15 +851,14 @@ export default function KelolaUMKMAdminScreen() {
 
   const handleDeleteReview = async (reviewId: string, reviewerName: string) => {
     const runDelete = async () => {
-      const prev = ulasanList;
-      setUlasanList((curr) => curr.filter((r) => r.id !== reviewId));
+      removeReview(reviewId);
       try {
         await deleteUlasan(reviewId);
         const msg = `Ulasan dari "${reviewerName}" berhasil dihapus.`;
         setReviewModalNotice({ type: "success", text: msg });
         showToast(msg);
       } catch (err: any) {
-        setUlasanList(prev);
+        refreshUlasan();
         const msg = err?.message || "Tidak dapat menghapus ulasan.";
         setReviewModalNotice({ type: "error", text: msg });
         if (Platform.OS !== "web") {
@@ -983,6 +997,10 @@ export default function KelolaUMKMAdminScreen() {
             loadData(true);
             setMenuRefreshNonce((v) => v + 1);
           }}
+          onEndReached={() => {
+            setMenuLoadMoreNonce((v) => v + 1);
+          }}
+          onEndReachedThreshold={0.4}
           ListEmptyComponent={
             <View style={styles.cardOuter}>
               <View style={styles.cardShadowBackdrop} />
@@ -1005,6 +1023,7 @@ export default function KelolaUMKMAdminScreen() {
               accountEmail={accountEmail}
               isCompact={isCompact}
               menuRefreshNonce={menuRefreshNonce}
+              menuLoadMoreNonce={menuLoadMoreNonce}
               followerCount={followerCounts[item.id] ?? 0}
               togglingStatus={togglingStoreId === item.id}
               onToggleOpenStatus={() => handleToggleOpenStatus(item)}
@@ -1123,7 +1142,7 @@ export default function KelolaUMKMAdminScreen() {
               <View style={styles.reviewModalHeaderRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.modalTitle, { marginBottom: 0 }]}>
-                    ULASAN PELANGGAN ({ulasanList.length})
+                    ULASAN PELANGGAN ({totalUlasanCount})
                   </Text>
                 </View>
 
@@ -1133,11 +1152,7 @@ export default function KelolaUMKMAdminScreen() {
                     pressed && styles.btnPressed,
                     loadingUlasan && { opacity: 0.6 },
                   ]}
-                  onPress={() => {
-                    if (reviewTargetStore) {
-                      loadReviewsForStore(reviewTargetStore, true);
-                    }
-                  }}
+                  onPress={handleReloadReviews}
                   disabled={loadingUlasan}
                 >
                   <Ionicons name="refresh-outline" size={14} color="#111111" />
@@ -1191,6 +1206,8 @@ export default function KelolaUMKMAdminScreen() {
                   contentContainerStyle={{ paddingBottom: 6 }}
                   showsVerticalScrollIndicator={true}
                   keyboardShouldPersistTaps="handled"
+                  onScroll={handleReviewModalScroll}
+                  scrollEventThrottle={160}
                 >
                   {ulasanList.map((rev) => {
                     const isReplyingHere = replyingToId === rev.id;
@@ -1362,6 +1379,18 @@ export default function KelolaUMKMAdminScreen() {
                       </View>
                     );
                   })}
+
+                  <ScrollPaginationFooter
+                    loadedCount={ulasanList.length}
+                    totalCount={totalUlasanCount}
+                    hasMore={hasMoreUlasan}
+                    loading={loadingUlasan}
+                    loadingMore={loadingMoreUlasan}
+                    error={ulasanError}
+                    entityLabel="ulasan"
+                    onLoadMore={loadMoreUlasan}
+                    compact
+                  />
                 </ScrollView>
               )}
 

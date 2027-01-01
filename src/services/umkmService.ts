@@ -97,6 +97,15 @@ function mapUlasanRow(row: any): UlasanKuliner {
   };
 }
 
+export interface PaginatedResult<T> {
+  items: T[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
 export async function getDaftarUMKM(): Promise<UMKMKulinerData[]> {
   const { data, error } = await supabase
     .from("umkm_gerai")
@@ -108,6 +117,62 @@ export async function getDaftarUMKM(): Promise<UMKMKulinerData[]> {
   }
 
   return (data || []).map(mapUMKMRow);
+}
+
+/**
+ * Fetches paginated culinary stores from Supabase umkm_gerai with server-side
+ * search, category filter, and sorting for scroll pagination.
+ */
+export async function getDaftarUMKMPaginated(options?: {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  kategori?: KategoriKuliner;
+  sort?: "az" | "za";
+}): Promise<PaginatedResult<UMKMKulinerData>> {
+  const pageSize = Math.max(1, options?.pageSize ?? 6);
+  const page = Math.max(0, options?.page ?? 0);
+  const from = page * pageSize;
+  const to = from + pageSize - 1;
+  const cleanSearch = (options?.search || "").replace(/[,()]/g, " ").trim();
+  const kategori = options?.kategori || "Semua";
+  const ascending = options?.sort !== "za";
+
+  let query = supabase
+    .from("umkm_gerai")
+    .select("*", { count: "exact" });
+
+  if (kategori && kategori !== "Semua") {
+    query = query.eq("kategori", kategori);
+  }
+
+  if (cleanSearch) {
+    query = query.or(
+      `nama_usaha.ilike.%${cleanSearch}%,nama_pemilik.ilike.%${cleanSearch}%,lokasi_kota.ilike.%${cleanSearch}%`
+    );
+  }
+
+  const { data, count, error } = await query
+    .order("nama_usaha", { ascending })
+    .order("id", { ascending: true })
+    .range(from, to);
+
+  if (error) {
+    throw formatSupabaseError(error, "Gagal mengambil daftar gerai dari Supabase.");
+  }
+
+  const totalCount = count ?? 0;
+  const items = (data || []).map(mapUMKMRow);
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+
+  return {
+    items,
+    totalCount,
+    page,
+    pageSize,
+    totalPages,
+    hasMore: from + items.length < totalCount,
+  };
 }
 
 export async function getUMKMMilikUser(userId: string): Promise<UMKMKulinerData[]> {
@@ -143,12 +208,15 @@ export async function getUMKMById(id: string): Promise<UMKMKulinerData> {
   return mapUMKMRow(data);
 }
 
+export type MenuSortMode = "default" | "termurah" | "termahal";
+
 export interface PaginatedMenusResult {
   items: MenuPopulerItem[];
   totalCount: number;
   page: number;
   pageSize: number;
   totalPages: number;
+  hasMore: boolean;
 }
 
 /**
@@ -156,13 +224,14 @@ export interface PaginatedMenusResult {
  */
 export async function getMenusByGeraiId(
   geraiId: string,
-  options?: { page?: number; pageSize?: number; search?: string }
+  options?: { page?: number; pageSize?: number; search?: string; sort?: MenuSortMode }
 ): Promise<PaginatedMenusResult> {
-  const pageSize = Math.max(1, options?.pageSize ?? 25);
+  const pageSize = Math.max(1, options?.pageSize ?? 6);
   const page = Math.max(0, options?.page ?? 0);
   const from = page * pageSize;
   const to = from + pageSize - 1;
   const cleanSearch = options?.search?.trim() || "";
+  const sortMode: MenuSortMode = options?.sort || "default";
 
   let countQuery = supabase
     .from("menu_populer")
@@ -186,11 +255,20 @@ export async function getMenusByGeraiId(
     let dataQuery = supabase
       .from("menu_populer")
       .select("*")
-      .eq("gerai_id", geraiId)
-      .order("created_at", { ascending: false })
-      .order("is_favorit", { ascending: false })
-      .order("id", { ascending: true })
-      .range(from, dbTo);
+      .eq("gerai_id", geraiId);
+
+    if (sortMode === "termurah") {
+      dataQuery = dataQuery.order("harga", { ascending: true }).order("id", { ascending: true });
+    } else if (sortMode === "termahal") {
+      dataQuery = dataQuery.order("harga", { ascending: false }).order("id", { ascending: true });
+    } else {
+      dataQuery = dataQuery
+        .order("created_at", { ascending: false })
+        .order("is_favorit", { ascending: false })
+        .order("id", { ascending: true });
+    }
+
+    dataQuery = dataQuery.range(from, dbTo);
 
     if (cleanSearch) {
       dataQuery = dataQuery.ilike("nama", `%${cleanSearch}%`);
@@ -209,6 +287,7 @@ export async function getMenusByGeraiId(
     page,
     pageSize,
     totalPages: Math.max(1, Math.ceil(totalCount / pageSize)),
+    hasMore: from + items.length < totalCount,
   };
 }
 
@@ -224,6 +303,67 @@ export async function getUlasanByGeraiId(geraiId: string): Promise<UlasanKuliner
   }
 
   return (data || []).map(mapUlasanRow);
+}
+
+/**
+ * Fetches paginated reviews for a store from Supabase ulasan_kuliner for scroll pagination.
+ */
+export async function getUlasanByGeraiIdPaginated(
+  geraiId: string,
+  options?: { page?: number; pageSize?: number }
+): Promise<PaginatedResult<UlasanKuliner>> {
+  const pageSize = Math.max(1, options?.pageSize ?? 5);
+  const page = Math.max(0, options?.page ?? 0);
+  const from = page * pageSize;
+  const to = from + pageSize - 1;
+
+  const { data, count, error } = await supabase
+    .from("ulasan_kuliner")
+    .select("*", { count: "exact" })
+    .eq("gerai_id", geraiId)
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: true })
+    .range(from, to);
+
+  if (error) {
+    throw formatSupabaseError(error, "Gagal memuat ulasan gerai.");
+  }
+
+  const totalCount = count ?? 0;
+  const items = (data || []).map(mapUlasanRow);
+
+  return {
+    items,
+    totalCount,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(totalCount / pageSize)),
+    hasMore: from + items.length < totalCount,
+  };
+}
+
+/**
+ * Fetches lightweight rating summary (count & average star rating) across all reviews of a store.
+ */
+export async function getUlasanRatingSummary(
+  geraiId: string
+): Promise<{ totalCount: number; ratingSum: number }> {
+  const { data, count, error } = await supabase
+    .from("ulasan_kuliner")
+    .select("rating_bintang", { count: "exact" })
+    .eq("gerai_id", geraiId);
+
+  if (error) {
+    throw formatSupabaseError(error, "Gagal memuat ringkasan rating ulasan.");
+  }
+
+  const rows = data || [];
+  const ratingSum = rows.reduce((acc: number, row: any) => acc + (Number(row.rating_bintang) || 0), 0);
+
+  return {
+    totalCount: count ?? rows.length,
+    ratingSum,
+  };
 }
 
 export interface CreateMenuInput {
